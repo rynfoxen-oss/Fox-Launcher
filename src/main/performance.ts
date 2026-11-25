@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { installMod } from './mods';
+import { installMod, listInstalledMods } from './mods';
 import { store } from './store';
 import { ensureDir, fileExists } from './utils';
 import { clampPerformanceSettings, FPS_MOD_CATALOG, UNLIMITED_FPS } from '../shared/performance';
@@ -217,6 +217,61 @@ export async function installFpsMods(instanceId: string): Promise<{
     throw new Error(`No compatible FPS mod was found for Minecraft ${instance.minecraftVersion} on ${instance.loader}.`);
   }
   return { installed, skipped };
+}
+
+/**
+ * Installs the FPS pack once per instance and never re-downloads a mod that is
+ * already present. Used automatically before launch so players get the
+ * performance boost without visiting a separate settings page.
+ */
+export async function ensurePerformanceMods(instanceId: string): Promise<{
+  installed: string[];
+  existing: string[];
+  skipped: Array<{ title: string; reason: string }>;
+}> {
+  const instance = requireInstance(instanceId);
+  if (instance.loader === 'vanilla') return { installed: [], existing: [], skipped: [] };
+
+  const mods = await listInstalledMods(instanceId);
+  const present = new Set(
+    mods
+      .filter((item) => item.type === 'mod' && item.enabled && item.projectId)
+      .map((item) => item.projectId as string),
+  );
+
+  const installed: string[] = [];
+  const existing: string[] = [];
+  const skipped: Array<{ title: string; reason: string }> = [];
+  // OptiFine is not compatible with Sodium/Embeddium. Never stack a second
+  // renderer optimizer on top of an existing OptiFine setup.
+  const hasOptiFine = mods.some((item) =>
+    item.type === 'mod' && /optifine/i.test(item.fileName));
+  for (const group of fpsModGroupsFor(instance.loader)) {
+    if (hasOptiFine && group.title === 'Renderer optimizer') {
+      skipped.push({ title: 'OptiFine', reason: 'existing renderer kept' });
+      continue;
+    }
+    const already = group.options.find((mod) => present.has(mod.id));
+    if (already) {
+      existing.push(already.title);
+      continue;
+    }
+    let groupInstalled = false;
+    let lastReason = 'No compatible file was found.';
+    for (const mod of group.options) {
+      try {
+        await installMod(instanceId, mod.id, 'modrinth', mod.title, 'mod');
+        present.add(mod.id);
+        installed.push(mod.title);
+        groupInstalled = true;
+        break;
+      } catch (error) {
+        lastReason = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (!groupInstalled) skipped.push({ title: group.title, reason: lastReason });
+  }
+  return { installed, existing, skipped };
 }
 
 export async function applyPerformanceSettings(

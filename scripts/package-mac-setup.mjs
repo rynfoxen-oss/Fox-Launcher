@@ -1,5 +1,7 @@
+import { execFileSync } from 'child_process';
 import { createWriteStream } from 'fs';
 import { promises as fs } from 'fs';
+import { createRequire } from 'module';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import yauzl from 'yauzl';
@@ -163,6 +165,14 @@ try {
   await outputDone;
   const stat = await fs.stat(outputPath);
   console.log(`Created ${path.relative(root, outputPath)} (${(stat.size / 1024 / 1024).toFixed(1)} MB)`);
+
+  // The release workflow uploads release/mac/*.blockmap, so emit the standard
+  // electron-builder block map for this setup zip as well.
+  const require = createRequire(import.meta.url);
+  const { appBuilderPath } = require('app-builder-bin');
+  const blockmapPath = `${outputPath}.blockmap`;
+  execFileSync(appBuilderPath, ['blockmap', '--input', outputPath, '--output', blockmapPath], { stdio: 'inherit' });
+  console.log(`Created ${path.relative(root, blockmapPath)}`);
 } finally {
   armZip.close();
   x64Zip.close();

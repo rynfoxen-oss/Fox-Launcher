@@ -1,5 +1,5 @@
-import { ChildProcess, spawn } from 'child_process';
-import { promises as fs } from 'fs';
+import { ChildProcess, execFileSync, spawn } from 'child_process';
+import { closeSync, openSync, promises as fs } from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
 import { getLaunchAccount } from './auth';
@@ -7,7 +7,7 @@ import { events } from './events';
 import { detectJava, validateJava } from './java';
 import { ensureOfflineSkinMod } from './mods';
 import { prepareOfflineSkinSession, stopOfflineSkinSession, type SkinInjection } from './offlineSkins';
-import { applyPerformanceSettings, getPerformanceSettings } from './performance';
+import { applyPerformanceSettings, ensurePerformanceMods, getPerformanceSettings } from './performance';
 import { syncCustomSkinLoader } from './customSkinLoader';
 import { store } from './store';
 import {
@@ -35,7 +35,6 @@ import type {
   LoaderAvailability,
   LoaderAvailabilityMap,
   ModLoader,
-  PartyJoin,
   VersionSummary,
 } from '../shared/types';
 
@@ -102,10 +101,29 @@ interface AssetIndex {
 }
 
 interface RunningLaunch {
-  process: ChildProcess;
+  /** Missing when the launcher reattached to a game started by a previous session. */
+  process?: ChildProcess;
+  pid: number;
   instanceId: string;
   startedAt: number;
   logs: LaunchLogLine[];
+  consoleFile?: string;
+  consoleOffset?: number;
+  consolePartial?: string;
+  consoleTimer?: NodeJS.Timeout;
+  stopping?: boolean;
+  adopted?: boolean;
+  adoptTimer?: NodeJS.Timeout;
+  finalized?: boolean;
+  executable?: string;
+}
+
+interface PersistedLaunch {
+  pid: number;
+  instanceId: string;
+  startedAt: number;
+  consoleFile: string;
+  executable?: string;
 }
 
 let running: RunningLaunch | null = null;
@@ -146,6 +164,170 @@ function log(text: string, level: LaunchLogLine['level'] = 'info'): void {
   running?.logs.push(line);
   lastLaunchLogs = [...lastLaunchLogs.slice(-1999), line];
   events.log(line);
+}
+
+/**
+ * The game is detached from the launcher so closing the launcher leaves it
+ * running. Its console is redirected to a file, which is tailed here so the
+ * launcher still shows live output while it is open.
+ */
+function startConsoleTail(launch: RunningLaunch, file: string, fromEnd = false): void {
+  launch.consoleFile = file;
+  // -1 means "start at the current end of the file", used when the launcher
+  // reattaches to a game that has been running without it.
+  launch.consoleOffset = fromEnd ? -1 : 0;
+  launch.consolePartial = '';
+  const read = () => {
+    void fs.readFile(file).then((data) => {
+      if (launch.consoleFile !== file) return;
+      let offset = launch.consoleOffset ?? 0;
+      if (offset < 0) {
+        launch.consoleOffset = data.length;
+        return;
+      }
+      if (data.length < offset) {
+        offset = 0;
+        launch.consolePartial = '';
+      }
+      if (data.length <= offset) return;
+      launch.consoleOffset = data.length;
+      launch.consolePartial = (launch.consolePartial ?? '') + data.subarray(offset).toString('utf8');
+      const lines = launch.consolePartial.split(/\r?\n/);
+      launch.consolePartial = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        log(line.replace(/\u00a7./g, ''), analyzeLog(line));
+      }
+    }).catch(() => undefined);
+  };
+  read();
+  launch.consoleTimer = setInterval(read, 400);
+  launch.consoleTimer.unref();
+}
+
+function stopConsoleTail(launch: RunningLaunch): void {
+  if (launch.consoleTimer) clearInterval(launch.consoleTimer);
+  launch.consoleTimer = undefined;
+  launch.consoleFile = undefined;
+}
+
+function sessionFile(): string {
+  return path.join(minecraftRoot(), 'running-game.json');
+}
+
+async function persistSession(launch: RunningLaunch): Promise<void> {
+  if (!launch.consoleFile || launch.finalized) return;
+  const data: PersistedLaunch = {
+    pid: launch.pid,
+    instanceId: launch.instanceId,
+    startedAt: launch.startedAt,
+    consoleFile: launch.consoleFile,
+    executable: launch.executable,
+  };
+  try {
+    await ensureDir(minecraftRoot());
+    await fs.writeFile(sessionFile(), JSON.stringify(data), 'utf8');
+    // The game may have exited while the write was in flight.
+    if (launch.finalized) await clearSession();
+  } catch (error) {
+    console.warn('[Launch] Could not save running game state:', error);
+  }
+}
+
+async function clearSession(): Promise<void> {
+  await fs.rm(sessionFile(), { force: true }).catch(() => undefined);
+}
+
+/** Detects a live process without signalling it. EPERM still means it exists. */
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Guards against a recycled PID belonging to an unrelated process. */
+function processLooksLikeGame(pid: number, executable?: string): boolean {
+  if (!executable || process.platform !== 'win32') return true;
+  try {
+    const output = execFileSync(
+      'tasklist',
+      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+      { windowsHide: true, encoding: 'utf8', timeout: 4000 },
+    );
+    return output.toLowerCase().includes(executable.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function killProcessTree(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === 'win32') {
+    try {
+      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      killer.on('error', () => {
+        try { process.kill(pid); } catch { /* already gone */ }
+      });
+      killer.unref();
+      return;
+    } catch {
+      // Fall through to a direct signal below.
+    }
+  }
+  try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
+}
+
+/**
+ * Finishes bookkeeping for a launch exactly once. Shared by the child exit
+ * event, a reattached process that disappears, and failed starts.
+ */
+async function finalizeLaunch(launch: RunningLaunch, code: number | null): Promise<void> {
+  if (launch.finalized) return;
+  launch.finalized = true;
+  if (running === launch) running = null;
+  stopConsoleTail(launch);
+  if (launch.adoptTimer) clearInterval(launch.adoptTimer);
+  launch.adoptTimer = undefined;
+  await stopOfflineSkinSession().catch(() => undefined);
+  await clearSession();
+
+  const instanceId = launch.instanceId;
+  const minutes = Math.max(1, Math.round((Date.now() - launch.startedAt) / 60_000));
+  try {
+    const latest = store.get().instances.find((item) => item.id === instanceId);
+    if (latest) {
+      await store.patchInstance(instanceId, {
+        lastPlayed: Date.now(),
+        playtimeMinutes: latest.playtimeMinutes + minutes,
+      });
+    }
+  } catch (error) {
+    console.error('[Launch] Failed to update playtime:', error);
+  }
+
+  const crashed = !launch.stopping && code !== null && code !== 0 && launch.logs.some((line) =>
+    /exception|crash|fatal|error/i.test(line.text),
+  );
+  if (launch.stopping) log('Game stopped', 'info');
+  else if (launch.adopted) log('Game is no longer running', 'info');
+  else log(`Game exited with code ${code ?? 'unknown'}`, crashed ? 'error' : 'info');
+  setState({ status: crashed ? 'crashed' : 'stopped', instanceId });
+
+  if (!crashed && !launch.stopping && code === 0) {
+    const current = store.get().instances.find((item) => item.id === instanceId);
+    await rememberWorkingSetup(instanceId, current?.minecraftVersion ?? '').catch(() => undefined);
+  }
+  if (crashed) {
+    const name = store.get().instances.find((item) => item.id === instanceId)?.name ?? 'Minecraft';
+    events.toast('error', `${name} crashed — check the launch logs`, 'errors');
+  }
 }
 
 async function getManifest(): Promise<VersionManifest> {
@@ -665,53 +847,6 @@ function substitute(template: string, values: Record<string, string>): string {
   return template.replace(/\$\{([^}]+)\}/g, (match, key: string) => values[key.trim()] ?? match);
 }
 
-/** Quick Play replaced --server/--port in 23w14a (released with Minecraft 1.20). */
-export function usesQuickPlay(version: string): boolean {
-  const snapshot = /^(\d{2})w(\d{2})[a-z]$/i.exec(version);
-  if (snapshot) {
-    const year = Number(snapshot[1]);
-    const week = Number(snapshot[2]);
-    return year > 23 || (year === 23 && week >= 14);
-  }
-  const match = /^(\d+)\.(\d+)/.exec(version);
-  const major = match ? Number(match[1]) : 1;
-  const minor = match ? Number(match[2]) : 19;
-  return major > 1 || (major === 1 && minor >= 20);
-}
-
-function partyAddress(join: PartyJoin): string {
-  return join.port ? `${join.host}:${join.port}` : join.host;
-}
-
-/** Modern version JSONs already include an empty Quick Play flag; fill it in place. */
-function applyPartyJoin(args: string[], version: string, join: PartyJoin): void {
-  if (usesQuickPlay(version)) {
-    const address = partyAddress(join);
-    const index = args.indexOf('--quickPlayMultiplayer');
-    if (index >= 0 && args[index + 1] && !args[index + 1].startsWith('--')) args[index + 1] = address;
-    else if (index >= 0) args.splice(index + 1, 0, address);
-    else args.push('--quickPlayMultiplayer', address);
-    return;
-  }
-
-  const serverIndex = args.indexOf('--server');
-  if (serverIndex >= 0) {
-    if (args[serverIndex + 1] && !args[serverIndex + 1].startsWith('--')) args[serverIndex + 1] = join.host;
-    else args.splice(serverIndex + 1, 0, join.host);
-  } else {
-    args.push('--server', join.host);
-  }
-  if (join.port) {
-    const portIndex = args.indexOf('--port');
-    if (portIndex >= 0) {
-      if (args[portIndex + 1] && !args[portIndex + 1].startsWith('--')) args[portIndex + 1] = String(join.port);
-      else args.splice(portIndex + 1, 0, String(join.port));
-    } else {
-      args.push('--port', String(join.port));
-    }
-  }
-}
-
 function buildCommand(
   instance: Instance,
   account: Account,
@@ -721,7 +856,6 @@ function buildCommand(
   assetsPath: string,
   java: JavaSelection,
   skinInjection: SkinInjection | null,
-  join?: PartyJoin,
 ): string[] {
   const settings = store.get().settings;
   const resolution = instance.resolution ?? settings.gameResolution;
@@ -746,7 +880,7 @@ function buildCommand(
     resolution_height: String(resolution.height),
     quickPlayPath: '',
     quickPlaySingleplayer: '',
-    quickPlayMultiplayer: join && usesQuickPlay(instance.minecraftVersion) ? partyAddress(join) : '',
+    quickPlayMultiplayer: '',
     quickPlayRealms: '',
   };
 
@@ -808,7 +942,6 @@ function buildCommand(
   if (!args.includes('--width')) args.push('--width', String(resolution.width));
   if (!args.includes('--height')) args.push('--height', String(resolution.height));
   if (instance.fullscreen ?? settings.fullscreen) args.push('--fullscreen');
-  if (join) applyPartyJoin(args, instance.minecraftVersion, join);
   return [java.path, ...args];
 }
 
@@ -957,17 +1090,17 @@ export async function restoreLaunchSnapshot(instanceId: string): Promise<LaunchS
   return snapshot;
 }
 
-export async function launchInstance(instanceId: string, options?: { join?: PartyJoin }): Promise<void> {
+export async function launchInstance(instanceId: string): Promise<void> {
   if (running || launchPending) throw new Error('A game is already launching or running');
   launchPending = true;
   try {
-    await launchInstanceInternal(instanceId, options);
+    await launchInstanceInternal(instanceId);
   } finally {
     launchPending = false;
   }
 }
 
-async function launchInstanceInternal(instanceId: string, options?: { join?: PartyJoin }): Promise<void> {
+async function launchInstanceInternal(instanceId: string): Promise<void> {
   const instance = store.get().instances.find((item) => item.id === instanceId);
   if (!instance) throw new Error('Instance not found');
   const account = store.currentAccount();
@@ -977,9 +1110,6 @@ async function launchInstanceInternal(instanceId: string, options?: { join?: Par
   lastLaunchLogs = [];
   setState({ status: 'preparing', instanceId });
   log(`Preparing ${instance.name} (${instance.minecraftVersion})...`);
-  if (options?.join) {
-    log(`Party server: ${options.join.host}${options.join.port ? `:${options.join.port}` : ''}`);
-  }
 
   try {
     const java = await chooseJavaPath(instance);
@@ -989,6 +1119,19 @@ async function launchInstanceInternal(instanceId: string, options?: { join?: Par
     }
     const launchVersionId = await installLoader(instance, (label) => log(label), java.path);
     const prepared = await prepareVersion(instance, launchVersionId);
+
+    if (instance.loader !== 'vanilla') {
+      try {
+        const fps = await ensurePerformanceMods(instanceId);
+        if (fps.installed.length) log(`FPS mods installed: ${fps.installed.join(' + ')}`);
+        if (fps.existing.length) log(`FPS mods ready: ${fps.existing.join(' + ')}`);
+        if (fps.skipped.length) {
+          log(`FPS mods not available: ${fps.skipped.map((item) => item.title).join(', ')}`, 'warn');
+        }
+      } catch (error) {
+        log(`FPS mod setup skipped: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+      }
+    }
 
     if (launchAccount.type === 'offline') {
       try {
@@ -1025,19 +1168,29 @@ async function launchInstanceInternal(instanceId: string, options?: { join?: Par
       prepared.assetsPath,
       java,
       skinInjection,
-      options?.join,
     );
     setState({ status: 'launching', instanceId, startedAt: Date.now() });
     log(`Launching: ${java.path} ${command.slice(1, 6).join(' ')} ...`);
 
     await ensureDir(instance.gameDir);
+    const consoleDir = path.join(minecraftRoot(), 'logs');
+    await ensureDir(consoleDir);
+    const consoleFile = path.join(consoleDir, `launch-${Date.now()}.log`);
     let child: ChildProcess;
+    let outputFd: number | undefined;
     try {
+      outputFd = openSync(consoleFile, 'w');
       child = spawn(java.path, command.slice(1), {
         cwd: instance.gameDir,
         windowsHide: true,
+        // The game is detached so it survives the launcher closing. Its output
+        // goes to a file that the launcher tails while it is still open.
+        detached: true,
+        stdio: ['ignore', outputFd, outputFd],
         env: { ...process.env },
       });
+      // Do not let the child process keep the launcher alive.
+      child.unref();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`Could not start Java at ${java.path}: ${message}`, 'error');
@@ -1047,58 +1200,45 @@ async function launchInstanceInternal(instanceId: string, options?: { join?: Par
       void stopOfflineSkinSession().catch(() => undefined);
       running = null;
       return;
+    } finally {
+      if (outputFd !== undefined) {
+        try { closeSync(outputFd); } catch { /* already closed */ }
+      }
     }
-    const launch: RunningLaunch = { process: child, instanceId, startedAt: Date.now(), logs: [] };
+    const launch: RunningLaunch = {
+      process: child,
+      pid: child.pid ?? 0,
+      instanceId,
+      startedAt: Date.now(),
+      logs: [],
+      consoleFile,
+      executable: path.basename(java.path),
+    };
     running = launch;
+    startConsoleTail(launch, consoleFile);
+    void persistSession(launch);
     setState({ status: 'running', instanceId, startedAt: launch.startedAt });
     recordTelemetry('instance_launch');
     events.toast('success', `${instance.name} is launching`, 'launch');
 
-    const handleOutput = (data: Buffer) => {
-      for (const line of data.toString('utf8').split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        log(line.replace(/\u00a7./g, ''), analyzeLog(line));
-      }
-    };
-    child.stdout?.on('data', handleOutput);
-    child.stderr?.on('data', handleOutput);
-
     child.on('error', (error) => {
+      if (launch.finalized) return;
+      launch.finalized = true;
+      if (running === launch) running = null;
+      stopConsoleTail(launch);
+      void clearSession();
       log(`Failed to start Java: ${error.message}`, 'error');
       setState({ status: 'crashed', instanceId });
       events.toast('error', `Failed to start Java: ${error.message}`, 'errors');
       void stopOfflineSkinSession().catch(() => undefined);
-      running = null;
     });
 
-    child.on('exit', async (code) => {
-      await stopOfflineSkinSession().catch(() => undefined);
-      const minutes = Math.max(1, Math.round((Date.now() - launch.startedAt) / 60_000));
-      try {
-        const latest = store.get().instances.find((item) => item.id === instanceId);
-        if (latest) {
-          await store.patchInstance(instanceId, {
-            lastPlayed: Date.now(),
-            playtimeMinutes: latest.playtimeMinutes + minutes,
-          });
-        }
-      } catch (error) {
-        console.error('[Launch] Failed to update playtime:', error);
-      }
-      const crashed = code !== 0 && launch.logs.some((line) =>
-        /exception|crash|fatal|error/i.test(line.text),
-      );
-      log(`Game exited with code ${code ?? 'unknown'}`, crashed ? 'error' : 'info');
-      setState({ status: crashed ? 'crashed' : 'stopped', instanceId });
-      if (code === 0 && !crashed) {
-        const current = store.get().instances.find((item) => item.id === instanceId);
-        await rememberWorkingSetup(instanceId, current?.minecraftVersion ?? instance.minecraftVersion);
-      }
-      if (crashed) events.toast('error', `${instance.name} crashed — check the launch logs`, 'errors');
-      running = null;
+    child.on('exit', (code) => {
+      void finalizeLaunch(launch, code);
     });
   } catch (error) {
     running = null;
+    await clearSession().catch(() => undefined);
     await stopOfflineSkinSession().catch(() => undefined);
     setState({ status: 'stopped', instanceId });
     log(`Launch failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
@@ -1106,17 +1246,60 @@ async function launchInstanceInternal(instanceId: string, options?: { join?: Par
   }
 }
 
-export function stopGame(): void {
+export async function stopGame(): Promise<void> {
   if (!running) return;
+  const launch = running;
+  if (launch.stopping) return;
+  launch.stopping = true;
   log('Stopping game...', 'warn');
-  running.process.kill();
+  killProcessTree(launch.pid);
 }
 
-export function launchState(): LaunchState {
+let recoveryPromise: Promise<void> | null = null;
+
+async function recoverRunningSessionInner(): Promise<void> {
+  let saved: PersistedLaunch | null = null;
+  try {
+    saved = JSON.parse(await fs.readFile(sessionFile(), 'utf8')) as PersistedLaunch;
+  } catch {
+    return;
+  }
+  if (!saved || !processAlive(saved.pid) || !processLooksLikeGame(saved.pid, saved.executable)) {
+    await clearSession();
+    return;
+  }
+  const launch: RunningLaunch = {
+    pid: saved.pid,
+    instanceId: saved.instanceId,
+    startedAt: saved.startedAt,
+    logs: [],
+    adopted: true,
+    executable: saved.executable,
+  };
+  running = launch;
+  currentState = { status: 'running', instanceId: saved.instanceId, startedAt: saved.startedAt };
+  if (saved.consoleFile) startConsoleTail(launch, saved.consoleFile, true);
+  launch.adoptTimer = setInterval(() => {
+    if (processAlive(saved.pid)) return;
+    void finalizeLaunch(launch, null);
+  }, 2000);
+  launch.adoptTimer.unref();
+}
+
+/** Reattaches once to a detached game that is still running after a restart. */
+async function recoverRunningSession(): Promise<void> {
+  if (running) return;
+  if (!recoveryPromise) recoveryPromise = recoverRunningSessionInner();
+  await recoveryPromise;
+}
+
+export async function launchState(): Promise<LaunchState> {
+  await recoverRunningSession();
   return currentState;
 }
 
-export function launchLogs(): LaunchLogLine[] {
+export async function launchLogs(): Promise<LaunchLogLine[]> {
+  await recoverRunningSession();
   return running?.logs ?? lastLaunchLogs;
 }
 

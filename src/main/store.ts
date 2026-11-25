@@ -6,13 +6,9 @@ import type {
   Account,
   CapeEntry,
   DownloadProgress,
-  EmailCredential,
-  Friend,
-  FriendMessage,
   Instance,
   LaunchSnapshot,
   OfflineSkinEntry,
-  Party,
   Settings,
   SkinEntry,
 } from '../shared/types';
@@ -27,14 +23,6 @@ export interface LauncherData {
   downloadHistory: DownloadProgress[];
   /** Last clean-exit performance setup per instance, used for crash rollback. */
   launchSnapshots: Record<string, LaunchSnapshot>;
-  /** Salted scrypt verifiers for Fox ID email accounts. Passwords are never stored. */
-  emailCredentials: Record<string, EmailCredential>;
-  party: Party | null;
-  friends: Friend[];
-  /** Local direct messages; never sent to a server. */
-  friendMessages: FriendMessage[];
-  /** Optional public host:port this user forwards for direct friend links. */
-  remoteSignalAddress?: string;
   selectedAccountId?: string;
 }
 
@@ -79,11 +67,6 @@ function defaultData(): LauncherData {
     offlineSkins: [],
     downloadHistory: [],
     launchSnapshots: {},
-    emailCredentials: {},
-    party: null,
-    friends: [],
-    friendMessages: [],
-    remoteSignalAddress: '',
   };
 }
 
@@ -181,18 +164,12 @@ class Store {
           }
         }
       }
-      const emailCredentials: Record<string, EmailCredential> = {};
-      if (isPlainObject(parsed.emailCredentials)) {
-        for (const [id, value] of Object.entries(parsed.emailCredentials)) {
-          if (isPlainObject(value) && typeof value.salt === 'string' && typeof value.hash === 'string') {
-            emailCredentials[id] = { salt: value.salt, hash: value.hash };
-          }
-        }
-      }
       const accounts = repairAccounts(parsed.accounts);
       const selectedAccountId = accounts.some((account) => account.id === parsed.selectedAccountId)
         ? parsed.selectedAccountId
         : [...accounts].sort((left, right) => right.lastUsed - left.lastUsed)[0]?.id;
+      // Old stored credentials, session state, hosted links, and friend data are
+      // intentionally omitted. The save at the end of init scrubs them from disk.
       this.data = {
         settings,
         instances: Array.isArray(parsed.instances) ? parsed.instances : [],
@@ -202,13 +179,6 @@ class Store {
         offlineSkins: Array.isArray(parsed.offlineSkins) ? parsed.offlineSkins : [],
         downloadHistory: Array.isArray(parsed.downloadHistory) ? parsed.downloadHistory.slice(-50) : [],
         launchSnapshots,
-        emailCredentials,
-        party: isPlainObject(parsed.party) ? parsed.party as unknown as Party : null,
-        friends: Array.isArray(parsed.friends) ? parsed.friends as unknown as Friend[] : [],
-        friendMessages: Array.isArray(parsed.friendMessages) ? parsed.friendMessages as unknown as FriendMessage[] : [],
-        remoteSignalAddress: typeof parsed.remoteSignalAddress === 'string'
-          ? parsed.remoteSignalAddress.slice(0, 300)
-          : '',
         selectedAccountId,
       };
     } catch (error) {
@@ -278,7 +248,7 @@ class Store {
 
   async save(): Promise<void> {
     const snapshot = JSON.stringify(this.data, null, 2);
-    // Do not swallow write failures: the account or party UI must be able to
+    // Do not swallow write failures: the account UI must be able to
     // report that nothing was saved. A failed write must not poison future ones.
     const operation = this.writeChain.catch(() => undefined).then(async () => {
       const temp = `${this.file}.tmp`;
@@ -365,49 +335,7 @@ class Store {
 
   async deleteAccount(id: string): Promise<void> {
     this.data.accounts = this.data.accounts.filter((item) => item.id !== id);
-    delete this.data.emailCredentials[id];
     if (this.data.selectedAccountId === id) this.data.selectedAccountId = this.data.accounts[0]?.id;
-    await this.save();
-  }
-
-  getEmailCredential(id: string): EmailCredential | undefined {
-    return this.data.emailCredentials[id];
-  }
-
-  async setEmailCredential(id: string, credential: EmailCredential): Promise<void> {
-    this.data.emailCredentials[id] = credential;
-    await this.save();
-  }
-
-  async setParty(party: Party | null): Promise<void> {
-    this.data.party = party;
-    await this.save();
-  }
-
-  listFriends(): Friend[] {
-    return this.data.friends ?? [];
-  }
-
-  async setFriends(friends: Friend[]): Promise<void> {
-    this.data.friends = friends;
-    await this.save();
-  }
-
-  listFriendMessages(): FriendMessage[] {
-    return this.data.friendMessages ?? [];
-  }
-
-  async setFriendMessages(messages: FriendMessage[]): Promise<void> {
-    this.data.friendMessages = messages;
-    await this.save();
-  }
-
-  getRemoteSignalAddress(): string {
-    return this.data.remoteSignalAddress ?? '';
-  }
-
-  async setRemoteSignalAddress(address: string): Promise<void> {
-    this.data.remoteSignalAddress = address.trim().slice(0, 300);
     await this.save();
   }
 

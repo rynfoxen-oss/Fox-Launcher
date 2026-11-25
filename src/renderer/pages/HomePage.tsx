@@ -5,13 +5,11 @@ import {
   Clock3,
   Download,
   FolderOpen,
-  Gauge,
   ImagePlus,
   LogIn,
   Newspaper,
   Play,
   Plus,
-  Rocket,
   RotateCcw,
   Server,
   Shirt,
@@ -22,7 +20,6 @@ import {
 } from 'lucide-react';
 import type { LaunchSnapshot } from '../../shared/types';
 import { selectedCapeUrl, useApp } from '../store';
-import { boostInstance } from '../boost';
 import { useT } from '../i18n';
 import { launch } from '../components/InstanceCard';
 import { SkinPreview } from '../components/SkinPreview';
@@ -47,12 +44,10 @@ export function HomePage() {
   const setLogsOpen = useApp((state) => state.setLogsOpen);
   const downloads = useApp((state) => state.downloads);
   const toast = useApp((state) => state.toast);
-  const setBusy = useApp((state) => state.setBusy);
   const refreshInstances = useApp((state) => state.refreshInstances);
   const t = useT();
   const [accountModal, setAccountModal] = useState(false);
   const [createModal, setCreateModal] = useState(false);
-  const [boosting, setBoosting] = useState(false);
   const [fixingSkins, setFixingSkins] = useState(false);
   const [backgroundDragOver, setBackgroundDragOver] = useState(false);
   const [backgroundDropStatus, setBackgroundDropStatus] = useState('');
@@ -148,22 +143,6 @@ export function HomePage() {
     }
   }
 
-  async function quickBoost() {
-    if (!instance || gameBusy) return;
-    setBoosting(true);
-    setBusy('Optimizing performance…');
-    try {
-      const result = await boostInstance(instance);
-      await refreshInstances();
-      toast('success', result.note);
-    } catch (error) {
-      toast('error', error instanceof Error ? error.message : String(error), 'errors');
-    } finally {
-      setBoosting(false);
-      setBusy(null);
-    }
-  }
-
   async function quickSkinFix() {
     if (!instance || instance.loader === 'vanilla') {
       toast('info', 'Skin fix mods need a mod loader instance.', 'downloads');
@@ -220,11 +199,18 @@ export function HomePage() {
           <p>{t('oneClickAway')}</p>
           {instance ? (
             <div className="hero-actions">
-              <Button size="lg" icon={<Play size={18} fill="currentColor" />}
-                onClick={() => void launch(instance)}
-                disabled={gameBusy}>
-                {t('play')} {instance.name}
-              </Button>
+              {launchState.status === 'running' ? (
+                <Button size="lg" variant="danger" icon={<Square size={16} fill="currentColor" />}
+                  onClick={() => { void window.fox.launcher.stop(); }}>
+                  {t('stopGame')}
+                </Button>
+              ) : (
+                <Button size="lg" icon={<Play size={18} fill="currentColor" />}
+                  onClick={() => void launch(instance)}
+                  disabled={gameBusy}>
+                  {t('play')} {instance.name}
+                </Button>
+              )}
               <Button size="lg" variant="secondary" icon={<Settings2 size={17} />}
                 onClick={() => navigate('instance', instance.id)}>
                 {t('manage')}
@@ -271,14 +257,9 @@ export function HomePage() {
       </section>
 
       <section className="quick-actions stagger-in" aria-label="Quick actions">
-        <button className="quick-action featured" onClick={() => void quickBoost()} disabled={!instance || gameBusy || boosting}>
-          <span className="quick-icon"><Rocket size={18} /></span>
-          <span className="quick-copy"><strong>{boosting ? 'Optimizing…' : 'One-click FPS boost'}</strong><small>Apply Ultra FPS + install optimizers</small></span>
-          <ArrowUpRight size={15} />
-        </button>
-        <button className="quick-action" onClick={() => navigate('performance', instance?.id)}>
-          <span className="quick-icon"><Gauge size={18} /></span>
-          <span className="quick-copy"><strong>Fine-tune FPS</strong><small>Presets, RAM and Java GC</small></span>
+        <button className="quick-action featured" onClick={() => navigate('server')}>
+          <span className="quick-icon"><Server size={18} /></span>
+          <span className="quick-copy"><strong>Find a server</strong><small>Check ping, players and account mode</small></span>
           <ArrowUpRight size={15} />
         </button>
         <button className="quick-action" onClick={() => instance && void window.fox.app.openFolder(instance.gameDir)} disabled={!instance}>
@@ -372,13 +353,13 @@ export function HomePage() {
         <div className="panel-header">
           <div>
             <h2>{t('launchConsole')}</h2>
-            <p>{launchState.status === 'running' ? 'Game is running'
+            <p>{launchState.status === 'running' ? 'Game is running — closing the launcher will not stop it'
               : launchState.status === 'preparing' ? 'Preparing game files…'
                 : launchState.status === 'launching' ? 'Launching game…'
                   : `Status: ${launchState.status}`}</p>
           </div>
           <div className="console-actions">
-            {(launchState.status === 'launching' || launchState.status === 'running') && (
+            {(launchState.status === 'running') && (
               <button className="btn btn-danger btn-sm" onClick={() => void window.fox.launcher.stop()}>
                 <Square size={12} /> Stop
               </button>

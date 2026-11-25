@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, KeyRound, LogIn, Mail, Plus, RefreshCw, Trash2, UserPlus, UserRound, Users } from 'lucide-react';
+import { Check, Copy, ExternalLink, LogIn, Plus, RefreshCw, Trash2, UserPlus, UserRound, Users } from 'lucide-react';
 import type { Account } from '../../shared/types';
 import { useApp } from '../store';
 import { useT } from '../i18n';
 import { Button, Field, Modal } from './Common';
 
-type Mode = 'offline' | 'accounts' | 'microsoft' | 'email';
-type EmailAction = 'signup' | 'login';
+type Mode = 'offline' | 'accounts' | 'microsoft';
 
 interface DeviceLogin {
   verificationUri: string;
@@ -27,33 +26,6 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
   const [deviceStatus, setDeviceStatus] = useState('');
   const [deviceError, setDeviceError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [emailAction, setEmailAction] = useState<EmailAction>('signup');
-  const [emailName, setEmailName] = useState('');
-  const [emailAddress, setEmailAddress] = useState('');
-  const [emailPassword, setEmailPassword] = useState('');
-  const [emailStatus, setEmailStatus] = useState('');
-
-  async function submitEmail() {
-    if (!emailAddress.trim() || emailPassword.length < 8 || (emailAction === 'signup' && !emailName.trim())) {
-      setEmailStatus(t('foxIdFieldsRequired'));
-      return;
-    }
-    setSubmitting(true);
-    setEmailStatus('');
-    try {
-      const account = emailAction === 'signup'
-        ? await window.fox.accounts.signupEmail(emailName.trim(), emailAddress.trim(), emailPassword)
-        : await window.fox.accounts.loginEmail(emailAddress.trim(), emailPassword);
-      await refreshAccounts();
-      setEmailStatus(emailAction === 'signup' ? t('foxIdCreated') : `${t('foxIdLoggedIn')} ${account.name}`);
-      setEmailPassword('');
-      setMode('accounts');
-    } catch (error) {
-      setEmailStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSubmitting(false);
-    }
-  }
 
   async function addOffline() {
     if (!username.trim()) {
@@ -152,8 +124,7 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
 
   const accountStatus = (account: Account) => {
     if (account.type === 'microsoft') return `${t('microsoftProfile')}${account.email ? ` · ${account.email}` : ''}`;
-    if (account.email) return `${t('foxId')} · ${account.email}`;
-    return `${t('offlineProfile')} · ${t('partyLocked')}`;
+    return t('offlineProfile');
   };
 
   return (
@@ -194,14 +165,10 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
             <button className={mode === 'microsoft' ? 'active' : ''} onClick={() => setMode('microsoft')}>
               <LogIn size={15} /> {t('microsoft')}
             </button>
-            <button className={mode === 'email' ? 'active' : ''} onClick={() => setMode('email')}>
-              <Mail size={15} /> {t('foxId')}
-            </button>
           </div>
 
           {mode === 'accounts' && (
             <div className="stack">
-              {emailStatus && <p className="status-description">{emailStatus}</p>}
               {accounts.length === 0 ? (
                 <div className="account-empty">
                   <div className="account-empty-icon"><UserRound size={28} /></div>
@@ -224,7 +191,6 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
                       <div className="account-detail-copy">
                         <strong>{account.name}</strong>
                         <span>{accountStatus(account)}</span>
-                        <small>{account.type === 'microsoft' || account.email ? t('partyReady') : t('partyLocked')}</small>
                       </div>
                       <div className="account-detail-actions">
                         {currentAccount?.id === account.id ? (
@@ -264,60 +230,6 @@ export function AccountModal({ onClose }: { onClose: () => void }) {
               </Field>
               <Button onClick={() => void addOffline()} loading={submitting} icon={<UserPlus size={16} />}>
                 {t('addOfflineAccount')}
-              </Button>
-            </div>
-          )}
-
-          {mode === 'email' && (
-            <div className="stack account-form">
-              <div className="account-form-heading">
-                <div className="account-form-icon"><Mail size={20} /></div>
-                <div>
-                  <h3>{t('foxId')}</h3>
-                  <p>{t('foxIdHint')}</p>
-                </div>
-              </div>
-              <div className="party-action-row">
-                <button className={`chip-button ${emailAction === 'signup' ? 'active' : ''}`} onClick={() => { setEmailAction('signup'); setEmailStatus(''); }}>
-                  <UserPlus size={14} /> {t('signUp')}
-                </button>
-                <button className={`chip-button ${emailAction === 'login' ? 'active' : ''}`} onClick={() => { setEmailAction('login'); setEmailStatus(''); }}>
-                  <KeyRound size={14} /> {t('logIn')}
-                </button>
-              </div>
-              {emailAction === 'signup' && (
-                <Field label={t('username')} hint={t('usernameHint')}>
-                  <input
-                    value={emailName}
-                    maxLength={16}
-                    onChange={(event) => setEmailName(event.target.value)}
-                    placeholder="IceFox"
-                    autoFocus
-                  />
-                </Field>
-              )}
-              <Field label={t('email')}>
-                <input
-                  type="email"
-                  value={emailAddress}
-                  onChange={(event) => setEmailAddress(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Enter' && void submitEmail()}
-                  placeholder="player@example.com"
-                  autoFocus={emailAction === 'login'}
-                />
-              </Field>
-              <Field label={t('password')}>
-                <input
-                  type="password"
-                  value={emailPassword}
-                  onChange={(event) => setEmailPassword(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Enter' && void submitEmail()}
-                  placeholder="At least 8 characters"
-                />
-              </Field>
-              {emailStatus && <p className="status-description">{emailStatus}</p>}
-              <Button onClick={() => void submitEmail()} loading={submitting} icon={<Mail size={16} />}>
-                {emailAction === 'signup' ? t('signUp') : t('logIn')}
               </Button>
             </div>
           )}

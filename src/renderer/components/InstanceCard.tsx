@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, Gauge, MoreVertical, Pencil, Play, Settings2, Trash2 } from 'lucide-react';
+import { Copy, Download, MoreVertical, Pencil, Play, Settings2, Trash2 } from 'lucide-react';
 import type { Instance } from '../../shared/types';
 import { useApp } from '../store';
 import { ConfirmModal, IconButton, PromptModal } from './Common';
@@ -188,9 +188,6 @@ export function InstanceCard({ instance, onOpen }: { instance: Instance; onOpen:
       <div className="instance-card-actions">
         <button className="btn btn-primary btn-sm" onClick={() => void launch(instance)} disabled={!!action}>
           <Play size={14} fill="currentColor" /> Play
-        </button>
-        <button className="btn btn-subtle btn-sm" onClick={() => navigate('performance', instance.id)} title="Tune FPS and visuals">
-          <Gauge size={14} /> Optimize
         </button>
         <button className="btn btn-subtle btn-sm" onClick={() => navigate('instance', instance.id)}>
           Manage

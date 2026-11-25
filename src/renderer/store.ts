@@ -15,7 +15,7 @@ import type {
   UpdateCheckResult,
 } from '../shared/types';
 
-export type Page = 'home' | 'instances' | 'instance' | 'mods' | 'party' | 'friends' | 'skins' | 'performance' | 'settings';
+export type Page = 'home' | 'instances' | 'instance' | 'mods' | 'server' | 'skins' | 'settings';
 
 export type ToastCategory = 'general' | 'launch' | 'downloads' | 'updates' | 'errors';
 

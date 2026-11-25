@@ -1,3 +1,31 @@
+# Fox Launcher 1.3.1
+
+This release removes Fox ID and the party/friend system entirely and adds a Server page for finding Minecraft servers, checking ping and player counts, and querying an address you type. No resolver, hosted lookup, relay, tunnel, Playit, UPnP/IGD, router changes, or port forwarding is used.
+
+## What's new
+
+- **Server browser:** type `host`, `host:port`, or an IP address to check ping, online player count, version, and message inline — no popups.
+- **Account-mode hint:** online servers are labelled Premium, Offline / cracked, or Unknown from the server's secure-chat flags, with an inline note that this is a strong hint rather than a login probe.
+- **LAN discovery:** scans the common Minecraft port on this device's real LAN subnet, excluding VPN and virtual adapters. Select a result to check it again. No hosted server list is contacted.
+- **Typed public addresses:** an address you enter is queried directly with a standard Minecraft status ping. No relay or third-party lookup service is involved.
+- **SRV addresses work:** plain hostnames (and `host:25565`) use the standard Minecraft DNS SRV record through your system DNS, exactly like the game, so addresses such as `hypixel.net` and `hypixel.net:25565` resolve to the right server.
+- **Stop while playing:** a Stop game button on Home shuts down the running game without closing the launcher.
+- **Close the launcher, keep playing:** Minecraft launches detached, so closing or minimizing Fox Launcher leaves the game running. Reopening the launcher reattaches to the live process, shows it as running, and keeps Stop working.
+- **Automatic FPS mods:** modded instances install a compatible FPS pack on launch — Sodium + Lithium on Fabric/Quilt, Embeddium/Rubidium on Forge/NeoForge. Installed mods are skipped, OptiFine setups are left alone, and results are logged in the launch console.
+- **Simpler interface:** the Performance page was removed; Java memory and launch settings stay in Settings.
+- **No Fox ID:** email signup and login were removed. Microsoft sign-in and plain offline accounts remain, and old saved Fox ID credentials are scrubbed on startup.
+- **No party or friends:** invites, chat, codes, remote play, and direct join plumbing were removed from the launcher and its packaged output.
+- **Cleaner stored data:** saved credentials and session data from the removed systems are scrubbed on startup.
+
+## Downloads
+
+- Windows: `Fox.Launcher.Setup.1.3.1.exe`
+- macOS — Apple Silicon: `Fox-Launcher-1.3.1-mac-arm64.zip`
+- macOS — Intel: `Fox-Launcher-1.3.1-mac-x64.zip`
+- macOS — guided installer: `Fox-Launcher-1.3.1-mac-setup.zip`
+
+## Previous release
+
 # Fox Launcher 1.3.0
 
 This release adds manual public `host:port` play for people outside your LAN. The host owns and forwards the ports; Fox Launcher never opens router ports, uses UPnP/IGD, runs a relay, or contacts a third-party tunnel service. LAN play and all existing short codes keep working. If you do not have a public `host:port`, share short codes only on the same LAN or over a VPN you set up yourself.

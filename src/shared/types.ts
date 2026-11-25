@@ -41,258 +41,30 @@ export interface Account {
   skinHash?: string;
   capes?: OfficialCape[];
   cape?: CapeSelection;
-  /** Email used by email/password offline accounts and party identity. */
+  /** Email supplied by a Microsoft profile, retained for display only. */
   email?: string;
   /** Set once the bundled free cape has been considered for this account. */
   freeCapeGranted?: boolean;
   lastUsed: number;
 }
 
-/** Password verifier is kept out of Account objects sent to the renderer. */
-export interface EmailCredential {
-  salt: string;
-  hash: string;
-}
-
-export type PartyPresence = 'offline' | 'online' | 'in-game';
-
-/** Self-contained player look shared through the invite so no profile website is needed. */
-export interface PartySkin {
-  hash?: string;
-  name?: string;
-  model: SkinModel;
-  /** data:image/png;base64,… — empty means the viewer should use its Steve fallback. */
-  dataUrl: string;
-  capeDataUrl?: string;
-}
-
-export interface PartyMember {
-  name: string;
-  /** Short FOX- friend code so party members can be added without a long code. */
-  code?: string;
-  /** Never included in shareable invite codes or chat messages — local display only. */
-  email?: string;
-  accountType: Account['type'];
-  joinedAt: number;
-  status: 'host' | 'ready' | 'incompatible';
-  skin?: PartySkin;
-  presence?: PartyPresence;
-  /** Public host:port where this player accepts direct friend chat/call/voice links. */
-  friendHost?: string;
-  friendPort?: number;
-}
-
-export interface PartyMod {
-  fileName: string;
-  projectId?: string;
-  version?: string;
-}
-
-/** Host-local dedicated server status. Never encoded into invites. */
-export interface PartyServerState {
-  status: 'offline' | 'preparing' | 'installing' | 'starting' | 'running' | 'error';
-  message: string;
-  publicAddress?: string;
-  chatAddress?: string;
-  mode?: 'lan';
-  networkMessage?: string;
-  log?: string[];
-}
-
-export interface PartyMessage {
-  id: string;
-  author: string;
-  accountType: Account['type'];
-  text: string;
-  createdAt: number;
-  kind: 'chat' | 'system';
-}
-
-export interface PartyChatState {
-  status: 'offline' | 'connecting' | 'connected' | 'error';
-  message: string;
-  address?: string;
-  onlineCount?: number;
-}
-
-export interface PartyChatUpdate {
-  state: PartyChatState;
-  messages: PartyMessage[];
-  members: PartyMember[];
-  event: 'state' | 'roster' | 'message';
-}
-
-/** Local-only Discord-style contact. No friend list is uploaded anywhere. */
-export interface Friend {
-  id: string;
-  /** Short code such as FOX-AB12CD. */
-  code: string;
-  name: string;
-  /** True after the user edits the name inline; LAN profile updates then leave it alone. */
-  customName?: boolean;
-  accountType: Account['type'];
-  skin?: PartySkin;
-  presence: PartyPresence;
-  addedAt: number;
-  lastSeen: number;
-  source: 'code' | 'party' | 'remote';
-  /** Public host:port used for direct chat/voice when the friend is outside the LAN. */
-  remoteAddress?: string;
-}
-
-/** A friend message stored locally and relayed directly over the LAN. */
-export interface FriendMessage {
-  id: string;
-  friendCode: string;
-  authorCode: string;
-  author: string;
-  text: string;
-  createdAt: number;
-  kind: 'chat' | 'system';
-  outgoing: boolean;
-}
-
-/** Peer advertised by another launcher on the local network. */
-export interface FriendPeer {
-  code: string;
-  name: string;
-  accountType: Account['type'];
+/** Result of a direct Minecraft server-list ping. No hosted lookup is involved. */
+export interface ServerQueryResult {
+  address: string;
   host: string;
   port: number;
-  lastSeen: number;
-  skin?: PartySkin;
-  /** True when this peer uses a host-owned public endpoint instead of LAN discovery. */
-  remote?: boolean;
-}
-
-export type FriendCallAction = 'start' | 'accept' | 'reject' | 'end';
-
-export interface FriendCallEvent {
-  friendCode: string;
-  callId: string;
-  action: FriendCallAction;
-  from: string;
-}
-
-export interface FriendSignal {
-  friendCode: string;
-  callId: string;
-  data: Record<string, unknown>;
-  from: string;
-}
-
-/** Unsolicited direct link request. Never accepted without inline user approval. */
-export interface RemoteFriendRequest {
-  code: string;
-  name: string;
-  accountType: Account['type'];
-  skin?: PartySkin;
-  address: string;
-  receivedAt: number;
-}
-
-export interface FriendsUpdate {
-  event: 'peers' | 'message' | 'call' | 'signal' | 'identity' | 'request';
-  peers: FriendPeer[];
-  messages: FriendMessage[];
-  requests: RemoteFriendRequest[];
-  call?: FriendCallEvent;
-  signal?: FriendSignal;
-}
-
-/** Payload inside a FOXF1 friend code. Emails and passwords are never included. */
-export interface FriendCode {
-  version: 1;
-  name: string;
-  accountType: Account['type'];
-  skin?: PartySkin;
-  createdAt: number;
-}
-
-export interface Party {
-  id: string;
-  name: string;
-  /** Short FOXP- code resolved through LAN discovery. */
-  shortCode?: string;
-  /** Optional public address set by the host for friends outside the LAN. */
-  remoteAddress?: string;
-  /** Public direct friend signal endpoint published with a remote party. */
-  remoteSignalPort?: number;
-  friendHost?: string;
-  friendPort?: number;
-  inviteCode: string;
-  serverHost: string;
-  serverPort?: number;
-  /** Address of this launcher's direct chat relay. */
-  chatHost?: string;
-  /** All real LAN addresses of the relay host; guests try each without VPN. */
-  chatHosts?: string[];
-  chatPort?: number;
-  minecraftVersion: string;
-  loader: ModLoader;
-  loaderVersion?: string;
-  hostName: string;
-  /** Only stored on this machine; never encoded into an invite code. */
-  hostEmail?: string;
-  createdAt: number;
-  members: PartyMember[];
-  /** Mod manifest from the host instance, used to warn about missing mods. */
-  mods: PartyMod[];
-  /** Local instance that will be launched into the party server. */
-  instanceId?: string;
-  join: PartyJoin;
-  /** Only present on the host; tracks the auto-created dedicated server. */
-  server?: PartyServerState;
-  /** Direct host-relayed chat and presence state. */
-  chat?: PartyChatState;
-}
-
-export interface PartyInvite {
-  version: 1 | 2;
-  id: string;
-  shortCode?: string;
-  name: string;
-  serverHost: string;
-  serverPort?: number;
-  /** Address of the launcher-hosted chat relay; v2 invites include it. */
-  chatHost?: string;
-  chatHosts?: string[];
-  chatPort?: number;
-  /** Host-owned public endpoint for friend chat/call/voice signaling. */
-  friendHost?: string;
-  friendPort?: number;
-  minecraftVersion: string;
-  loader: ModLoader;
-  loaderVersion?: string;
-  hostName: string;
-  createdAt: number;
-  members?: PartyMember[];
-  mods?: PartyMod[];
-}
-
-export interface PartyCreateInput {
-  name: string;
-  serverHost: string;
-  serverPort?: number;
-  instanceId: string;
-  /** Start a dedicated server on this machine for the local network only. */
-  autoServer?: boolean;
-}
-
-export interface PartyJoin {
-  host: string;
-  port?: number;
-}
-
-export interface PartyJoinResult {
-  party: Party;
-  instanceId: string;
-  join: PartyJoin;
-  /** Version/loader match. Mods can still differ on modded instances. */
-  compatible: boolean;
-  modMatch: boolean;
-  missingMods: string[];
-  notice: string;
+  online: boolean;
+  pingMs?: number;
+  playersOnline?: number;
+  playersMax?: number;
+  version?: string;
+  message?: string;
+  /** Best-effort online-mode hint from the server status flags. */
+  accountMode?: 'premium' | 'offline' | 'unknown';
+  secureChat?: boolean;
+  /** Set when the address was redirected through the Minecraft DNS SRV record. */
+  resolvedAddress?: string;
+  error?: string;
 }
 
 export interface OfficialCape {
@@ -670,8 +442,6 @@ export interface IpcApi {
   accounts: {
     list(): Promise<Account[]>;
     addOffline(name: string): Promise<Account>;
-    signupEmail(name: string, email: string, password: string): Promise<Account>;
-    loginEmail(email: string, password: string): Promise<Account>;
     loginMicrosoft(): Promise<{ verificationUri: string; userCode: string; sessionId: string }>;
     pollMicrosoft(sessionId: string): Promise<Account | { pending: true }>;
     remove(id: string): Promise<void>;
@@ -680,7 +450,7 @@ export interface IpcApi {
     uploadSkin(accountId: string, model?: SkinModel): Promise<SkinApplyResult>;
   };
   launcher: {
-    launch(instanceId: string, join?: PartyJoin): Promise<void>;
+    launch(instanceId: string): Promise<void>;
     stop(): Promise<void>;
     state(): Promise<LaunchState>;
     logs(): Promise<LaunchLogLine[]>;
@@ -720,45 +490,9 @@ export interface IpcApi {
     addOfflinePlayer(name: string, hash?: string, model?: SkinModel): Promise<OfflineSkinEntry>;
     removeOfflinePlayer(name: string): Promise<OfflineSkinEntry[]>;
   };
-  party: {
-    current(): Promise<Party | null>;
-    create(input: PartyCreateInput): Promise<Party>;
-    join(inviteCode: string, preferredInstanceId?: string): Promise<PartyJoinResult>;
-    joinByAddress(address: string, preferredInstanceId?: string, chatPort?: number, signalPort?: number): Promise<PartyJoinResult>;
-    setRemoteAddress(address: string, chatPort?: number, signalPort?: number): Promise<Party>;
-    selectInstance(instanceId: string): Promise<PartyJoinResult>;
-    leave(): Promise<void>;
-    /** Pollable host-side server progress; no popup is ever shown. */
-    serverStatus(): Promise<{ party: Party | null; server: PartyServerState }>;
-    serverStop(): Promise<Party | null>;
-    chatStatus(): Promise<PartyChatUpdate>;
-    chatSend(text: string): Promise<void>;
-    chatPresence(presence: PartyPresence): Promise<void>;
-    onChat(callback: (update: PartyChatUpdate) => void): () => void;
-  };
-  friends: {
-    list(): Promise<Friend[]>;
-    myCode(): Promise<string>;
-    peers(): Promise<FriendPeer[]>;
-    addCode(code: string): Promise<Friend[]>;
-    /** Returns 'linked' or 'pending' when the remote user must approve first. */
-    addRemoteCode(code: string, address: string): Promise<{ friends: Friend[]; status: 'linked' | 'pending' }>;
-    remoteRequests(): Promise<RemoteFriendRequest[]>;
-    acceptRemoteRequest(code: string): Promise<Friend[]>;
-    rejectRemoteRequest(code: string): Promise<Friend[]>;
-    publicAddress(): Promise<string>;
-    setPublicAddress(address: string, port?: number): Promise<string>;
-    addPartyMember(member: PartyMember): Promise<Friend[]>;
-    remove(id: string): Promise<Friend[]>;
-    rename(id: string, name: string): Promise<Friend[]>;
-    messages(friendCode: string): Promise<FriendMessage[]>;
-    sendMessage(friendCode: string, text: string): Promise<FriendMessage[]>;
-    callStart(friendCode: string): Promise<FriendCallEvent>;
-    callAccept(friendCode: string, callId: string): Promise<void>;
-    callReject(friendCode: string, callId: string): Promise<void>;
-    callEnd(friendCode: string): Promise<void>;
-    voiceSend(friendCode: string, pcm: string, callId: string): Promise<void>;
-    onUpdate(callback: (update: FriendsUpdate) => void): () => void;
+  server: {
+    query(address: string, port?: number): Promise<ServerQueryResult>;
+    discover(port?: number): Promise<ServerQueryResult[]>;
   };
   capes: {
     list(): Promise<CapeEntry[]>;

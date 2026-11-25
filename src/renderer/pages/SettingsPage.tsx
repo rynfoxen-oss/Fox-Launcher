@@ -648,10 +648,11 @@ export function SettingsPage() {
               </Field>
               <Field label="When closing the launcher">
                 <select value={draft.closeBehavior === 'minimize' ? 'minimize' : 'quit'} onChange={(event) => patch({ closeBehavior: event.target.value as Settings['closeBehavior'] })}>
-                  <option value="quit">Quit immediately</option>
-                  <option value="minimize">Minimize to tray</option>
+                  <option value="quit">Quit launcher (game keeps running)</option>
+                  <option value="minimize">Minimize to tray (game keeps running)</option>
                 </select>
               </Field>
+              <p className="status-description">A running Minecraft game is detached from the launcher, so closing Fox Launcher leaves it open. Use Stop on the Home page to shut the game down.</p>
               <div className="toggle-group">
                 <Toggle checked={draft.checkUpdates} label="Check for updates on startup" description="Checks GitHub releases when the launcher opens. Results stay on this page."
                   onChange={(checkUpdates) => patch({ checkUpdates })} />

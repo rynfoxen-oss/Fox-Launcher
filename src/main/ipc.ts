@@ -20,29 +20,6 @@ import {
 import { syncAllCustomSkinLoaders } from './customSkinLoader';
 import { events } from './events';
 import {
-  acceptCall,
-  acceptRemoteRequest,
-  addFriendByCode,
-  addFriendFromParty,
-  addRemoteFriendByCode,
-  callFriend,
-  endCall,
-  friendMessages,
-  listFriendPeers,
-  listFriends,
-  myFriendCode,
-  publicFriendAddress,
-  rejectCall,
-  rejectRemoteRequest,
-  remoteFriendRequests,
-  removeFriend,
-  renameFriend,
-  sendFriendMessage,
-  setPublicFriendAddress,
-  voiceSend,
-} from './friends';
-import { loginEmail, signupEmail } from './foxId';
-import {
   cloneInstance,
   createInstance,
   deleteInstance,
@@ -78,20 +55,7 @@ import {
 } from './mods';
 import { getNews } from './news';
 import { addOfflinePlayer, listOfflinePlayers, removeOfflinePlayer } from './offlineSkinDirectory';
-import {
-  createParty,
-  currentParty,
-  joinByAddress,
-  joinParty,
-  leaveParty,
-  partyChatPresence,
-  partyChatSend,
-  partyChatStatus,
-  selectPartyInstance,
-  serverStatus,
-  setPartyRemoteAddress,
-} from './party';
-import { stopPartyServer } from './partyServer';
+import { discoverLanServers, queryServer } from './serverQuery';
 import { applyPerformanceSettings, getPerformanceSettings, installFpsMods } from './performance';
 import { getUpdateInstallStatus, startUpdate } from './selfUpdate';
 import { store } from './store';
@@ -102,9 +66,6 @@ import type {
   Account,
   ContentType,
   Instance,
-  PartyJoin,
-  PartyMember,
-  PartyPresence,
   Settings,
   SkinModel,
 } from '../shared/types';
@@ -196,17 +157,6 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     events.toast('success', `Offline account ${account.name} created`);
     return account;
   });
-  ipcMain.handle('accounts:signupEmail', async (_event, name: string, email: string, password: string) => {
-    const account = await signupEmail(name, email, password);
-    await grantFreeCape(account.id);
-    await selectAccount(account.id);
-    return account;
-  });
-  ipcMain.handle('accounts:loginEmail', async (_event, email: string, password: string) => {
-    const account = await loginEmail(email, password);
-    await selectAccount(account.id);
-    return account;
-  });
   ipcMain.handle('accounts:msaBegin', () => beginMicrosoftLogin());
   ipcMain.handle('accounts:msaPoll', async (_event, sessionId: string) => {
     const result = await pollMicrosoftLogin(sessionId);
@@ -225,76 +175,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return result;
   });
 
-  ipcMain.handle('launcher:launch', (_event, instanceId: string, join?: PartyJoin) =>
-    launchInstance(instanceId, join ? { join } : undefined));
+  ipcMain.handle('launcher:launch', (_event, instanceId: string) => launchInstance(instanceId));
   ipcMain.handle('launcher:stop', () => stopGame());
   ipcMain.handle('launcher:state', () => launchState());
   ipcMain.handle('launcher:logs', () => launchLogs());
   ipcMain.handle('launcher:snapshot', (_event, instanceId: string) => store.getLaunchSnapshot(instanceId));
   ipcMain.handle('launcher:restoreSnapshot', (_event, instanceId: string) => restoreLaunchSnapshot(instanceId));
 
-  ipcMain.handle('party:current', () => currentParty());
-  ipcMain.handle('party:create', (_event, input) => createParty(input));
-  ipcMain.handle('party:join', (_event, inviteCode: string, preferredInstanceId?: string) =>
-    joinParty(inviteCode, preferredInstanceId));
-  ipcMain.handle('party:joinByAddress', (
-    _event,
-    address: string,
-    preferredInstanceId?: string,
-    chatPort?: number,
-    signalPort?: number,
-  ) => joinByAddress(address, preferredInstanceId, chatPort, signalPort));
-  ipcMain.handle('party:setRemoteAddress', (_event, address: string, chatPort?: number, signalPort?: number) =>
-    setPartyRemoteAddress(address, chatPort, signalPort));
-  ipcMain.handle('party:selectInstance', (_event, instanceId: string) => selectPartyInstance(instanceId));
-  ipcMain.handle('party:leave', () => leaveParty());
-  ipcMain.handle('party:serverStatus', () => ({ party: currentParty(), server: serverStatus() }));
-  ipcMain.handle('party:serverStop', async () => {
-    await stopPartyServer();
-    const party = currentParty();
-    if (party?.server) {
-      await store.setParty({
-        ...party,
-        chat: { status: 'offline', message: 'Party chat stopped.' },
-        server: { status: 'offline', message: 'Party server stopped.', log: [] },
-      });
-    }
-    return currentParty();
-  });
-  ipcMain.handle('party:chatStatus', () => partyChatStatus());
-  ipcMain.handle('party:chatSend', (_event, text: string) => {
-    partyChatSend(text);
-  });
-  ipcMain.handle('party:chatPresence', (_event, presence: PartyPresence) => {
-    partyChatPresence(presence);
-  });
-
-  ipcMain.handle('friends:list', () => listFriends());
-  ipcMain.handle('friends:myCode', () => myFriendCode());
-  ipcMain.handle('friends:peers', () => listFriendPeers());
-  ipcMain.handle('friends:addCode', (_event, code: string) => addFriendByCode(code));
-  ipcMain.handle('friends:addRemoteCode', (_event, code: string, address: string) =>
-    addRemoteFriendByCode(code, address));
-  ipcMain.handle('friends:remoteRequests', () => remoteFriendRequests());
-  ipcMain.handle('friends:acceptRemoteRequest', (_event, code: string) => acceptRemoteRequest(code));
-  ipcMain.handle('friends:rejectRemoteRequest', (_event, code: string) => rejectRemoteRequest(code));
-  ipcMain.handle('friends:publicAddress', () => publicFriendAddress());
-  ipcMain.handle('friends:setPublicAddress', (_event, address: string, port?: number) =>
-    setPublicFriendAddress(address, port));
-  ipcMain.handle('friends:addPartyMember', (_event, member: PartyMember) => addFriendFromParty(member));
-  ipcMain.handle('friends:remove', (_event, id: string) => removeFriend(id));
-  ipcMain.handle('friends:rename', (_event, id: string, name: string) => renameFriend(id, name));
-  ipcMain.handle('friends:messages', (_event, friendCode: string) => friendMessages(friendCode));
-  ipcMain.handle('friends:sendMessage', (_event, friendCode: string, text: string) =>
-    sendFriendMessage(friendCode, text));
-  ipcMain.handle('friends:callStart', (_event, friendCode: string) => callFriend(friendCode));
-  ipcMain.handle('friends:callAccept', (_event, friendCode: string, callId: string) =>
-    acceptCall(friendCode, callId));
-  ipcMain.handle('friends:callReject', (_event, friendCode: string, callId: string) =>
-    rejectCall(friendCode, callId));
-  ipcMain.handle('friends:callEnd', (_event, friendCode: string) => endCall(friendCode));
-  ipcMain.handle('friends:voiceSend', (_event, friendCode: string, pcm: string, callId: string) =>
-    voiceSend(friendCode, pcm, callId));
+  ipcMain.handle('server:query', (_event, address: string, port?: number) => queryServer(address, port));
+  ipcMain.handle('server:discover', (_event, port?: number) => discoverLanServers(port));
 
   ipcMain.handle('mods:search', (_event, query, loader, mcVersion, category, source) =>
     searchMods(query, loader, mcVersion, category, source));

@@ -6,21 +6,18 @@ import {
   Boxes,
   CornerDownLeft,
   FolderOpen,
-  Gauge,
   Home,
   Play,
   Plus,
-  Rocket,
   Search,
+  Server,
   Settings2,
   Shirt,
   UserPlus,
-  Users,
   Wrench,
   X,
 } from 'lucide-react';
 import { useApp, type Page } from '../store';
-import { boostInstance } from '../boost';
 import { launch } from './InstanceCard';
 
 interface Command {
@@ -36,10 +33,8 @@ const PAGES: Array<{ page: Page; label: string; detail: string; icon: ReactNode 
   { page: 'home', label: 'Home', detail: 'Your launcher dashboard', icon: <Home size={16} /> },
   { page: 'instances', label: 'Instances', detail: 'Manage Minecraft profiles', icon: <Boxes size={16} /> },
   { page: 'mods', label: 'Mods', detail: 'Discover Modrinth content', icon: <Wrench size={16} /> },
-  { page: 'party', label: 'Party', detail: 'Invite friends to the same server', icon: <Users size={16} /> },
-  { page: 'friends', label: 'Friends', detail: 'Local friend codes and skins', icon: <UserPlus size={16} /> },
+  { page: 'server', label: 'Server', detail: 'Find a server, check ping and players', icon: <Server size={16} /> },
   { page: 'skins', label: 'Skins', detail: 'Skins and offline profiles', icon: <Shirt size={16} /> },
-  { page: 'performance', label: 'Performance', detail: 'FPS presets and Java tuning', icon: <Gauge size={16} /> },
   { page: 'settings', label: 'Settings', detail: 'Themes, language and behavior', icon: <Settings2 size={16} /> },
 ];
 
@@ -49,7 +44,6 @@ export function CommandPalette() {
   const instances = useApp((state) => state.instances);
   const navigate = useApp((state) => state.navigate);
   const toast = useApp((state) => state.toast);
-  const refreshInstances = useApp((state) => state.refreshInstances);
   const launchState = useApp((state) => state.launchState);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -85,19 +79,6 @@ export function CommandPalette() {
         run: () => { if (!gameBusy) void launch(instance); },
       });
       list.push({
-        id: `boost-${instance.id}`,
-        label: `One-click FPS boost · ${instance.name}`,
-        detail: 'Apply Ultra FPS and install optimizers',
-        keywords: `boost fps optimize performance ${instance.name}`,
-        icon: <Rocket size={16} />,
-        run: async () => {
-          if (gameBusy) return;
-          const result = await boostInstance(instance);
-          await refreshInstances();
-          toast('success', result.note);
-        },
-      });
-      list.push({
         id: `folder-${instance.id}`,
         label: `Open game folder · ${instance.name}`,
         detail: instance.gameDir,
@@ -105,17 +86,9 @@ export function CommandPalette() {
         icon: <FolderOpen size={16} />,
         run: () => void window.fox.app.openFolder(instance.gameDir),
       });
-      list.push({
-        id: `tune-${instance.id}`,
-        label: `Tune ${instance.name}`,
-        detail: 'Open graphics and Java settings',
-        keywords: `settings performance graphics ${instance.name}`,
-        icon: <Gauge size={16} />,
-        run: () => navigate('performance', instance.id),
-      });
     }
     return list;
-  }, [instances, navigate, refreshInstances, toast, gameBusy]);
+  }, [instances, navigate, toast, gameBusy]);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -181,7 +154,7 @@ export function CommandPalette() {
           <button className="icon-btn" onClick={() => setOpen(false)} title="Close"><X size={16} /></button>
         </div>
         <div className="command-results">
-          {filtered.length === 0 && <div className="command-empty">No matching actions. Try “launch”, “boost”, or an instance name.</div>}
+          {filtered.length === 0 && <div className="command-empty">No matching actions. Try “launch”, “server”, or an instance name.</div>}
           {filtered.map((command, index) => (
             <button
               key={command.id}

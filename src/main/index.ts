@@ -1,12 +1,10 @@
-import { app, BrowserWindow, dialog, Menu, nativeImage, session, Tray } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeImage, Tray } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { stopBackgroundWorkers } from './background';
 import { ensureFreeCape, grantFreeCapeToOfflineAccounts } from './capes';
 import { events } from './events';
 import { registerIpc } from './ipc';
-import { startDiscovery, stopDiscovery } from './lanDiscovery';
-import { stopPartyServer } from './partyServer';
 import { store } from './store';
 import { record as recordTelemetry } from './telemetry';
 import { checkForUpdates } from './updates';
@@ -135,12 +133,7 @@ async function bootstrap(): Promise<void> {
     console.warn('[Capes] Bundled free cape setup failed:', error);
   }
   events.hydrateDownloads(store.get().downloadHistory);
-  // Voice calls are local-only; grant mic permission without a browser popup.
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(permission === 'media');
-  });
   registerIpc(() => mainWindow);
-  startDiscovery();
   createWindow();
   recordTelemetry('app_start');
   if (store.get().settings.checkUpdates) {
@@ -154,8 +147,6 @@ async function bootstrap(): Promise<void> {
 
   app.on('before-quit', () => {
     quitting = true;
-    void stopPartyServer();
-    stopDiscovery();
     stopBackgroundWorkers();
   });
 
